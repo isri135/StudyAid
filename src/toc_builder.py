@@ -1,6 +1,68 @@
 import re
 from pathlib import Path
 import fitz  # PyMuPDF
+from dataclasses import dataclass
+from typing import List, Optional
+
+@dataclass
+class Flashcard:
+    front: str
+    back: str
+    source_page: Optional[int] = None
+
+DEFINITION_RE = re.compile(
+    r"^\s*([A-Z][A-Za-z0-9 \-\(\)]{2,50})\s+is\s+(an?|the|defined as|a)\s+(.{20,300})\.$",
+    re.IGNORECASE
+)
+
+def extract_definition_flashcards(pages) -> List[Flashcard]:
+    """
+    Extract definition-style flashcards from textbook pages.
+    """
+    cards: List[Flashcard] = []
+    seen_terms = set()
+
+    for p in pages:
+        page_num = p["page"]
+        lines = p["text"].splitlines()
+
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+
+            m = DEFINITION_RE.match(line)
+            if not m:
+                continue
+
+            term = m.group(1).strip()
+            definition = m.group(3).strip()
+
+            # Deduplicate by term
+            key = term.lower()
+            if key in seen_terms:
+                continue
+            seen_terms.add(key)
+
+            cards.append(
+                Flashcard(
+                    front=f"What is {term}?",
+                    back=definition,
+                    source_page=page_num
+                )
+            )
+
+    return cards
+
+def print_flashcards(cards: List[Flashcard], limit: int = 10):
+    print(f"\n=== FLASHCARDS ({len(cards)} found) ===\n")
+    for c in cards[:limit]:
+        print(f"Q: {c.front}")
+        print(f"A: {c.back}")
+        if c.source_page:
+            print(f"(p{c.source_page})")
+        print("-" * 40)
+
 
 
 # ---------- 1) PDF TOC (bookmarks) approach ----------
@@ -104,7 +166,6 @@ def detect_headings_from_pages(pages):
 if __name__ == "__main__":
     pdf_file = "data/raw/Textbook.pdf"
 
-    # 1) Try PDF bookmarks/TOC first
     toc_entries = get_pdf_toc(pdf_file)
 
     if toc_entries:
@@ -118,3 +179,8 @@ if __name__ == "__main__":
             print("Could not detect headings. This PDF may be scanned or has unusual formatting.")
         else:
             print_toc(detected)
+
+    # ---- FLASHCARD GENERATION ----
+    pages = extract_pdf_pages(pdf_file)
+    flashcards = extract_definition_flashcards(pages)
+    print_flashcards(flashcards, limit=15)
